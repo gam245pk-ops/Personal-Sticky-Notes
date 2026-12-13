@@ -38,9 +38,56 @@
       background: rgba(0,0,0,0.15);
       border-radius: 4px;
     }
+    @media print {
+      @page {
+        margin: 12mm;
+      }
+      body {
+        min-height: 0;
+        overflow: visible;
+        background: #fff;
+      }
+      header {
+        display: none !important;
+      }
+      #board {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        align-items: start;
+        gap: 8mm;
+        min-height: 0;
+        padding: 0;
+      }
+      .note-card {
+        position: relative !important;
+        inset: auto !important;
+        width: auto !important;
+        height: auto !important;
+        min-width: 0;
+        min-height: 0;
+        overflow: visible;
+        box-shadow: none;
+        break-inside: auto;
+      }
+      .drag-handle {
+        cursor: default;
+      }
+      .resize-handle,
+      .note-card button {
+        display: none !important;
+      }
+      .todo-scroll {
+        max-height: none;
+        overflow: visible;
+        break-inside: auto;
+      }
+      .note-card textarea {
+        overflow: visible;
+      }
+    }
   </style>
 </head>
-<body class="min-h-screen text-slate-800 select-none">
+<body class="min-h-screen text-slate-800">
 
   <!-- แถบเมนูด้านบน -->
   <header class="fixed top-0 left-0 right-0 z-50 bg-white/85 backdrop-blur-md border-b border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
@@ -177,6 +224,8 @@
 
     window.updateNoteField = async function(id, fields) {
       if (!db) return;
+      const note = notesData.find(item => item.id === id);
+      if (note) Object.assign(note, fields);
       await update(ref(db, "sticky_notes/" + id), { ...fields, updatedAt: Date.now() });
     };
 
@@ -221,6 +270,7 @@
       const todos = note.todos.map((item, idx) =>
         idx === todoIndex ? { ...item, text: newText } : item
       );
+      note.todos = todos;
       await updateNoteField(noteId, { todos });
     };
 
@@ -261,12 +311,25 @@
     });
 
     document.getElementById('searchInput').addEventListener('input', renderNotes);
+    window.addEventListener('beforeprint', () => {
+      document.querySelectorAll('.note-card textarea').forEach(textarea => {
+        textarea.dataset.printHeight = textarea.style.height;
+        textarea.style.height = 'auto';
+        textarea.style.height = `${textarea.scrollHeight}px`;
+      });
+    });
+    window.addEventListener('afterprint', () => {
+      document.querySelectorAll('.note-card textarea').forEach(textarea => {
+        textarea.style.height = textarea.dataset.printHeight;
+        delete textarea.dataset.printHeight;
+      });
+    });
 
     function renderNotes() {
       const board = document.getElementById('board');
       const keyword = document.getElementById('searchInput').value.toLowerCase().trim();
-      
       const activeEl = document.activeElement;
+      if (activeEl?.matches('.note-input, .todo-input') && !pendingFocusTodo) return;
       const activeId = activeEl?.dataset?.noteId;
       const activeField = activeEl?.dataset?.field;
       const activeTodoIdx = activeEl?.dataset?.todoIdx;
@@ -277,9 +340,6 @@
         ? activeEl.selectionEnd
         : null;
       const activeSelectionDirection = activeEl?.selectionDirection;
-      const pageScrollX = window.scrollX;
-      const pageScrollY = window.scrollY;
-
       board.innerHTML = '';
 
       const filtered = notesData.filter(note => {
@@ -428,27 +488,42 @@
 
         const inputs = card.querySelectorAll('.note-input');
         inputs.forEach(input => {
-          let timer;
+          let timer = null;
           input.addEventListener('input', (e) => {
             clearTimeout(timer);
             const field = e.target.dataset.field;
             const val = e.target.value;
             timer = setTimeout(() => {
+              timer = null;
               updateNoteField(note.id, { [field]: val });
             }, 500);
+          });
+          input.addEventListener('blur', (e) => {
+            if (!timer) return;
+            clearTimeout(timer);
+            timer = null;
+            updateNoteField(note.id, { [e.target.dataset.field]: e.target.value })
+              .then(renderNotes);
           });
         });
 
         const todoInputs = card.querySelectorAll('.todo-input');
         todoInputs.forEach(input => {
-          let timer;
+          let timer = null;
           const idx = parseInt(input.dataset.todoIdx, 10);
           input.addEventListener('input', (e) => {
             clearTimeout(timer);
             const val = e.target.value;
             timer = setTimeout(() => {
+              timer = null;
               updateTodoText(note.id, idx, val);
             }, 500);
+          });
+          input.addEventListener('blur', (e) => {
+            if (!timer) return;
+            clearTimeout(timer);
+            timer = null;
+            updateTodoText(note.id, idx, e.target.value).then(renderNotes);
           });
           input.addEventListener('keydown', (e) => {
             if (e.key === 'Enter') {
@@ -547,7 +622,6 @@
           }
         }
       }
-      window.scrollTo(pageScrollX, pageScrollY);
     }
 
     function escapeHtml(text) {
