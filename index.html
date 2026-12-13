@@ -1,0 +1,394 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>บอร์ดโพสต์อิทส่วนตัว (Realtime Sync)</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600&display=swap" rel="stylesheet">
+  <style>
+    body {
+      font-family: 'Prompt', sans-serif;
+      background-color: #f8fafc;
+      background-image: radial-gradient(#cbd5e1 1px, transparent 1px);
+      background-size: 24px 24px;
+      overflow-x: hidden;
+    }
+    .note-card {
+      transition: box-shadow 0.2s ease, transform 0.1s ease;
+      touch-action: none;
+    }
+    .note-card:hover {
+      box-shadow: 0 12px 24px -6px rgba(0, 0, 0, 0.12);
+    }
+    .note-card.dragging {
+      opacity: 0.92;
+      z-index: 9999 !important;
+      cursor: grabbing;
+      transform: scale(1.02);
+    }
+    textarea::-webkit-scrollbar {
+      width: 4px;
+    }
+    textarea::-webkit-scrollbar-thumb {
+      background: rgba(0,0,0,0.15);
+      border-radius: 4px;
+    }
+  </style>
+</head>
+<body class="min-h-screen text-slate-800 select-none">
+
+  <!-- แถบเมนูด้านบน -->
+  <header class="fixed top-0 left-0 right-0 z-50 bg-white/85 backdrop-blur-md border-b border-slate-200 px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+    <div class="flex items-center gap-2.5">
+      <div class="w-8 h-8 rounded-lg bg-slate-900 text-white flex items-center justify-center font-semibold text-sm">
+        PN
+      </div>
+      <div>
+        <h1 class="font-semibold text-base leading-tight">Personal Sticky Notes</h1>
+        <p id="syncStatus" class="text-xs text-amber-600 flex items-center gap-1">
+          <span class="w-2 h-2 rounded-full bg-amber-500 animate-pulse"></span> กำลังเชื่อมต่อฐานข้อมูล...
+        </p>
+      </div>
+    </div>
+
+    <div class="flex items-center gap-2 flex-wrap">
+      <input 
+        type="text" 
+        id="searchInput" 
+        placeholder="ค้นหาโน้ต..." 
+        class="px-3 py-1.5 text-sm bg-slate-100 border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-400 w-36 sm:w-48"
+      />
+
+      <button 
+        id="filterPinBtn" 
+        onclick="toggleFilterPin()"
+        class="px-3 py-1.5 text-sm bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition flex items-center gap-1.5"
+        title="แสดงเฉพาะโน้ตที่ปักหมุด"
+      >
+        <span>📌</span> <span class="hidden sm:inline">ปักหมุด</span>
+      </button>
+
+      <button 
+        onclick="autoArrange()"
+        class="px-3 py-1.5 text-sm bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition"
+        title="จัดเรียงโน้ตให้เป็นระเบียบ"
+      >
+        จัดระเบียบ
+      </button>
+
+      <button 
+        onclick="createNewNote()"
+        class="px-4 py-1.5 text-sm bg-slate-900 hover:bg-slate-800 text-white font-medium rounded-lg shadow-sm transition flex items-center gap-1.5"
+      >
+        <span>+ เพิ่มโน้ตใหม่</span>
+      </button>
+    </div>
+  </header>
+
+  <!-- พื้นที่บอร์ด -->
+  <main id="board" class="relative w-full min-h-screen pt-20 pb-20 px-4"></main>
+
+  <!-- Firebase Realtime Database SDK -->
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+    import { 
+      getDatabase, ref, set, update, remove, onValue 
+    } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-database.js";
+
+    const firebaseConfig = {
+      apiKey: "AIzaSyBKhainRNXfhSTtPfRdnRFyUJ6BqLGFkUU",
+      authDomain: "patchanutda.firebaseapp.com",
+      databaseURL: "https://patchanutda-default-rtdb.asia-southeast1.firebasedatabase.app",
+      projectId: "patchanutda",
+      storageBucket: "patchanutda.firebasestorage.app",
+      messagingSenderId: "263031760560",
+      appId: "1:263031760560:web:93e4f761d0f33f4e523d75",
+      measurementId: "G-514ZND843C"
+    };
+
+    const syncStatusEl = document.getElementById('syncStatus');
+    let db, notesRef;
+    let notesData = [];
+    let filterPinnedOnly = false;
+    let maxZIndex = 10;
+
+    const COLORS = [
+      { name: 'เหลืองพาสเทล', bg: '#FFFFCC', border: '#E6E699' },
+      { name: 'ฟ้าอ่อน', bg: '#CCFFFF', border: '#99E6E6' },
+      { name: 'ขาวสะอาด', bg: '#FFFFFF', border: '#E2E8F0' },
+      { name: 'ชมพูอ่อน', bg: '#FFE4E6', border: '#FECDD3' },
+      { name: 'เขียวมิ้นท์', bg: '#DCFCE7', border: '#BBF7D0' }
+    ];
+
+    try {
+      const app = initializeApp(firebaseConfig);
+      db = getDatabase(app);
+      notesRef = ref(db, "sticky_notes");
+
+      onValue(notesRef, (snapshot) => {
+        const val = snapshot.val();
+        notesData = [];
+        if (val) {
+          Object.entries(val).forEach(([id, data]) => {
+            notesData.push({ id, ...data });
+            if (data.zIndex && data.zIndex > maxZIndex) {
+              maxZIndex = data.zIndex;
+            }
+          });
+        }
+        syncStatusEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span> ซิงค์ข้อมูลออนไลน์แล้ว (${notesData.length} ใบ)`;
+        syncStatusEl.className = "text-xs text-emerald-600 flex items-center gap-1";
+        renderNotes();
+      }, (error) => {
+        console.error("Realtime DB Error:", error);
+        syncStatusEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span> เชื่อมต่อไม่สำเร็จ (ตรวจสอบ Database Rules)`;
+        syncStatusEl.className = "text-xs text-rose-600 flex items-center gap-1";
+      });
+    } catch (e) {
+      syncStatusEl.innerHTML = `<span class="w-2 h-2 rounded-full bg-rose-500"></span> เกิดข้อผิดพลาดในการเชื่อมต่อ`;
+      syncStatusEl.className = "text-xs text-rose-600 flex items-center gap-1";
+    }
+
+    window.createNewNote = async function(customX, customY) {
+      if (!db) return;
+      const id = 'note_' + Date.now();
+      maxZIndex++;
+      const offset = (notesData.length % 8) * 24;
+      const newNote = {
+        title: '',
+        content: '',
+        colorIndex: 0,
+        pinned: false,
+        x: customX ?? (40 + offset),
+        y: customY ?? (90 + offset),
+        zIndex: maxZIndex,
+        updatedAt: Date.now()
+      };
+      await set(ref(db, "sticky_notes/" + id), newNote);
+    };
+
+    window.updateNoteField = async function(id, fields) {
+      if (!db) return;
+      await update(ref(db, "sticky_notes/" + id), { ...fields, updatedAt: Date.now() });
+    };
+
+    window.deleteNote = async function(id) {
+      if (!db) return;
+      if (confirm("ต้องการลบโน้ตใบนี้ใช่ไหม?")) {
+        await remove(ref(db, "sticky_notes/" + id));
+      }
+    };
+
+    window.togglePin = async function(id, currentPin) {
+      maxZIndex++;
+      await updateNoteField(id, { pinned: !currentPin, zIndex: maxZIndex });
+    };
+
+    window.changeColor = async function(id, nextIndex) {
+      await updateNoteField(id, { colorIndex: nextIndex });
+    };
+
+    window.toggleFilterPin = function() {
+      filterPinnedOnly = !filterPinnedOnly;
+      const btn = document.getElementById('filterPinBtn');
+      btn.classList.toggle('bg-amber-100', filterPinnedOnly);
+      btn.classList.toggle('border-amber-300', filterPinnedOnly);
+      renderNotes();
+    };
+
+    window.autoArrange = async function() {
+      const sorted = [...notesData].sort((a, b) => (b.pinned - a.pinned) || (b.updatedAt - a.updatedAt));
+      const cardWidth = 280;
+      const cardHeight = 250;
+      const cols = Math.max(1, Math.floor((window.innerWidth - 40) / cardWidth));
+
+      for (let i = 0; i < sorted.length; i++) {
+        const col = i % cols;
+        const row = Math.floor(i / cols);
+        const newX = 24 + (col * cardWidth);
+        const newY = 88 + (row * cardHeight);
+        await updateNoteField(sorted[i].id, { x: newX, y: newY });
+      }
+    };
+
+    document.getElementById('board').addEventListener('dblclick', (e) => {
+      if (e.target.id === 'board') {
+        createNewNote(e.clientX - 120, e.clientY - 40);
+      }
+    });
+
+    document.getElementById('searchInput').addEventListener('input', renderNotes);
+
+    function renderNotes() {
+      const board = document.getElementById('board');
+      const keyword = document.getElementById('searchInput').value.toLowerCase().trim();
+      
+      const activeEl = document.activeElement;
+      const activeId = activeEl?.dataset?.noteId;
+      const activeField = activeEl?.dataset?.field;
+
+      board.innerHTML = '';
+
+      const filtered = notesData.filter(note => {
+        if (filterPinnedOnly && !note.pinned) return false;
+        if (keyword) {
+          const matchTitle = (note.title || '').toLowerCase().includes(keyword);
+          const matchContent = (note.content || '').toLowerCase().includes(keyword);
+          return matchTitle || matchContent;
+        }
+        return true;
+      });
+
+      filtered.forEach(note => {
+        const color = COLORS[note.colorIndex || 0] || COLORS[0];
+        const card = document.createElement('div');
+        card.className = 'note-card absolute w-64 rounded-xl shadow-md flex flex-col overflow-hidden';
+        card.style.left = `${note.x || 30}px`;
+        card.style.top = `${note.y || 90}px`;
+        card.style.backgroundColor = color.bg;
+        card.style.border = `1px solid ${color.border}`;
+        card.style.zIndex = note.pinned ? (note.zIndex + 500) : (note.zIndex || 1);
+
+        const colorDots = COLORS.map((c, idx) => `
+          <button 
+            onclick="changeColor('${note.id}', ${idx})" 
+            class="w-3.5 h-3.5 rounded-full border border-black/20 hover:scale-125 transition"
+            style="background-color: ${c.bg};"
+            title="${c.name}"
+          ></button>
+        `).join('');
+
+        card.innerHTML = `
+          <div class="drag-handle px-3 py-2 flex items-center justify-between cursor-grab border-b border-black/5 bg-black/[0.02]">
+            <div class="flex items-center gap-1.5">
+              ${colorDots}
+            </div>
+            <div class="flex items-center gap-1">
+              <button 
+                onclick="togglePin('${note.id}', ${note.pinned})" 
+                class="p-1 rounded hover:bg-black/10 text-xs transition ${note.pinned ? 'opacity-100 scale-110' : 'opacity-40'}"
+                title="ปักหมุด"
+              >📌</button>
+              <button 
+                onclick="deleteNote('${note.id}')" 
+                class="p-1 rounded hover:bg-rose-500/20 text-slate-600 hover:text-rose-700 text-xs transition"
+                title="ลบโน้ต"
+              >✕</button>
+            </div>
+          </div>
+
+          <div class="p-3 flex flex-col gap-1.5 flex-1">
+            <input 
+              type="text" 
+              value="${escapeHtml(note.title || '')}" 
+              placeholder="หัวข้อ..."
+              data-note-id="${note.id}"
+              data-field="title"
+              class="note-input bg-transparent font-semibold text-sm text-slate-800 placeholder-slate-400 focus:outline-none w-full"
+            />
+            <textarea 
+              rows="6" 
+              placeholder="เขียนข้อความที่นี่..."
+              data-note-id="${note.id}"
+              data-field="content"
+              class="note-input bg-transparent text-sm text-slate-700 placeholder-slate-400 focus:outline-none w-full resize-none leading-relaxed"
+            >${escapeHtml(note.content || '')}</textarea>
+          </div>
+        `;
+
+        const inputs = card.querySelectorAll('.note-input');
+        inputs.forEach(input => {
+          let timer;
+          input.addEventListener('input', (e) => {
+            clearTimeout(timer);
+            const field = e.target.dataset.field;
+            const val = e.target.value;
+            timer = setTimeout(() => {
+              updateNoteField(note.id, { [field]: val });
+            }, 500);
+          });
+        });
+
+        const handle = card.querySelector('.drag-handle');
+        let isDragging = false, startX, startY, origX, origY;
+
+        const onStart = (clientX, clientY) => {
+          isDragging = true;
+          card.classList.add('dragging');
+          startX = clientX;
+          startY = clientY;
+          origX = parseInt(card.style.left, 10) || 0;
+          origY = parseInt(card.style.top, 10) || 0;
+        };
+
+        const onMove = (clientX, clientY) => {
+          if (!isDragging) return;
+          const dx = clientX - startX;
+          const dy = clientY - startY;
+          card.style.left = `${Math.max(0, origX + dx)}px`;
+          card.style.top = `${Math.max(64, origY + dy)}px`;
+        };
+
+        const onEnd = () => {
+          if (!isDragging) return;
+          isDragging = false;
+          card.classList.remove('dragging');
+          maxZIndex++;
+          updateNoteField(note.id, {
+            x: parseInt(card.style.left, 10),
+            y: parseInt(card.style.top, 10),
+            zIndex: maxZIndex
+          });
+        };
+
+        handle.addEventListener('mousedown', (e) => {
+          if (e.target.tagName === 'BUTTON') return;
+          onStart(e.clientX, e.clientY);
+          const mouseMove = (ev) => onMove(ev.clientX, ev.clientY);
+          const mouseUp = () => {
+            onEnd();
+            window.removeEventListener('mousemove', mouseMove);
+            window.removeEventListener('mouseup', mouseUp);
+          };
+          window.addEventListener('mousemove', mouseMove);
+          window.addEventListener('mouseup', mouseUp);
+        });
+
+        handle.addEventListener('touchstart', (e) => {
+          if (e.target.tagName === 'BUTTON') return;
+          const touch = e.touches[0];
+          onStart(touch.clientX, touch.clientY);
+        }, { passive: true });
+
+        handle.addEventListener('touchmove', (e) => {
+          if (!isDragging) return;
+          const touch = e.touches[0];
+          onMove(touch.clientX, touch.clientY);
+        }, { passive: true });
+
+        handle.addEventListener('touchend', onEnd);
+
+        board.appendChild(card);
+      });
+
+      if (activeId && activeField) {
+        const target = board.querySelector(`[data-note-id="${activeId}"][data-field="${activeField}"]`);
+        if (target) {
+          target.focus();
+          target.setSelectionRange(target.value.length, target.value.length);
+        }
+      }
+    }
+
+    function escapeHtml(text) {
+      return text
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+  </script>
+</body>
+</html>
