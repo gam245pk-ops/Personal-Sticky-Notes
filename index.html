@@ -17,6 +17,8 @@
     .note-card {
       transition: box-shadow 0.2s ease, transform 0.1s ease;
       touch-action: none;
+      min-width: 220px;
+      min-height: 220px;
     }
     .note-card:hover {
       box-shadow: 0 12px 24px -6px rgba(0, 0, 0, 0.12);
@@ -275,6 +277,8 @@
         ? activeEl.selectionEnd
         : null;
       const activeSelectionDirection = activeEl?.selectionDirection;
+      const pageScrollX = window.scrollX;
+      const pageScrollY = window.scrollY;
 
       board.innerHTML = '';
 
@@ -294,6 +298,8 @@
         const todos = Array.isArray(note.todos) ? note.todos : [];
         const card = document.createElement('div');
         card.className = 'note-card absolute w-64 rounded-xl shadow-md flex flex-col overflow-hidden';
+        card.style.width = `${Math.max(220, Number(note.width) || 256)}px`;
+        card.style.height = `${Math.max(220, Number(note.height) || 290)}px`;
         card.style.left = `${note.x || 30}px`;
         card.style.top = `${note.y || 90}px`;
         card.style.backgroundColor = color.bg;
@@ -383,7 +389,42 @@
               <span>+ เพิ่มรายการ</span>
             </button>
           </div>
+          <button
+            type="button"
+            class="resize-handle absolute bottom-0 right-0 w-5 h-5 cursor-nwse-resize touch-none"
+            aria-label="ปรับขนาดโน้ต"
+            title="ลากเพื่อปรับขนาด"
+          ></button>
         `;
+
+        const resizeHandle = card.querySelector('.resize-handle');
+        resizeHandle.addEventListener('pointerdown', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const startX = e.clientX;
+          const startY = e.clientY;
+          const startWidth = card.offsetWidth;
+          const startHeight = card.offsetHeight;
+          resizeHandle.setPointerCapture(e.pointerId);
+
+          const onResize = (event) => {
+            card.style.width = `${Math.max(220, startWidth + event.clientX - startX)}px`;
+            card.style.height = `${Math.max(220, startHeight + event.clientY - startY)}px`;
+          };
+          const onResizeEnd = () => {
+            resizeHandle.removeEventListener('pointermove', onResize);
+            resizeHandle.removeEventListener('pointerup', onResizeEnd);
+            resizeHandle.removeEventListener('pointercancel', onResizeEnd);
+            updateNoteField(note.id, {
+              width: card.offsetWidth,
+              height: card.offsetHeight
+            });
+          };
+
+          resizeHandle.addEventListener('pointermove', onResize);
+          resizeHandle.addEventListener('pointerup', onResizeEnd);
+          resizeHandle.addEventListener('pointercancel', onResizeEnd);
+        });
 
         const inputs = card.querySelectorAll('.note-input');
         inputs.forEach(input => {
@@ -488,14 +529,14 @@
           input.dataset.noteId === noteId && input.dataset.todoIdx === String(todoIndex)
         );
         pendingFocusTodo = null;
-        target?.focus();
+        target?.focus({ preventScroll: true });
       } else if (activeId && activeField) {
         const selector = activeField === 'todo'
           ? `.todo-input[data-note-id="${activeId}"][data-todo-idx="${activeTodoIdx}"]`
           : `[data-note-id="${activeId}"][data-field="${activeField}"]`;
         const target = board.querySelector(selector);
         if (target) {
-          target.focus();
+          target.focus({ preventScroll: true });
           if (activeSelectionStart !== null && activeSelectionEnd !== null) {
             const valueLength = target.value.length;
             target.setSelectionRange(
@@ -506,6 +547,7 @@
           }
         }
       }
+      window.scrollTo(pageScrollX, pageScrollY);
     }
 
     function escapeHtml(text) {
