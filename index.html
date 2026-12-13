@@ -268,6 +268,13 @@
       const activeId = activeEl?.dataset?.noteId;
       const activeField = activeEl?.dataset?.field;
       const activeTodoIdx = activeEl?.dataset?.todoIdx;
+      const activeSelectionStart = typeof activeEl?.selectionStart === 'number'
+        ? activeEl.selectionStart
+        : null;
+      const activeSelectionEnd = typeof activeEl?.selectionEnd === 'number'
+        ? activeEl.selectionEnd
+        : null;
+      const activeSelectionDirection = activeEl?.selectionDirection;
 
       board.innerHTML = '';
 
@@ -441,3 +448,74 @@
           updateNoteField(note.id, {
             x: parseInt(card.style.left, 10),
             y: parseInt(card.style.top, 10),
+            zIndex: maxZIndex
+          });
+        };
+
+        handle.addEventListener('mousedown', (e) => {
+          if (e.target.tagName === 'BUTTON') return;
+          onStart(e.clientX, e.clientY);
+          const mouseMove = (ev) => onMove(ev.clientX, ev.clientY);
+          const mouseUp = () => {
+            onEnd();
+            window.removeEventListener('mousemove', mouseMove);
+            window.removeEventListener('mouseup', mouseUp);
+          };
+          window.addEventListener('mousemove', mouseMove);
+          window.addEventListener('mouseup', mouseUp);
+        });
+
+        handle.addEventListener('touchstart', (e) => {
+          if (e.target.tagName === 'BUTTON') return;
+          const touch = e.touches[0];
+          onStart(touch.clientX, touch.clientY);
+        }, { passive: true });
+
+        handle.addEventListener('touchmove', (e) => {
+          if (!isDragging) return;
+          const touch = e.touches[0];
+          onMove(touch.clientX, touch.clientY);
+        }, { passive: true });
+
+        handle.addEventListener('touchend', onEnd);
+
+        board.appendChild(card);
+      });
+
+      if (pendingFocusTodo) {
+        const { noteId, todoIndex } = pendingFocusTodo;
+        const target = Array.from(board.querySelectorAll('.todo-input')).find(input =>
+          input.dataset.noteId === noteId && input.dataset.todoIdx === String(todoIndex)
+        );
+        pendingFocusTodo = null;
+        target?.focus();
+      } else if (activeId && activeField) {
+        const selector = activeField === 'todo'
+          ? `.todo-input[data-note-id="${activeId}"][data-todo-idx="${activeTodoIdx}"]`
+          : `[data-note-id="${activeId}"][data-field="${activeField}"]`;
+        const target = board.querySelector(selector);
+        if (target) {
+          target.focus();
+          if (activeSelectionStart !== null && activeSelectionEnd !== null) {
+            const valueLength = target.value.length;
+            target.setSelectionRange(
+              Math.min(activeSelectionStart, valueLength),
+              Math.min(activeSelectionEnd, valueLength),
+              activeSelectionDirection
+            );
+          }
+        }
+      }
+    }
+
+    function escapeHtml(text) {
+      return text
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#039;");
+    }
+  </script>
+</body>
+</html>
