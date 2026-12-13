@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title> My Sticky Board </title>
+  <title>My Sticky Board</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>📝</text></svg>">
   <style>
@@ -27,10 +27,12 @@
       cursor: grabbing;
       transform: scale(1.02);
     }
-    textarea::-webkit-scrollbar {
+    textarea::-webkit-scrollbar,
+    .todo-scroll::-webkit-scrollbar {
       width: 4px;
     }
-    textarea::-webkit-scrollbar-thumb {
+    textarea::-webkit-scrollbar-thumb,
+    .todo-scroll::-webkit-scrollbar-thumb {
       background: rgba(0,0,0,0.15);
       border-radius: 4px;
     }
@@ -112,13 +114,15 @@
     let notesData = [];
     let filterPinnedOnly = false;
     let maxZIndex = 10;
+    let pendingFocusTodo = null;
 
     const COLORS = [
       { name: 'เหลืองพาสเทล', bg: '#FFFFCC', border: '#E6E699' },
       { name: 'ฟ้าอ่อน', bg: '#CCFFFF', border: '#99E6E6' },
       { name: 'ขาวสะอาด', bg: '#FFFFFF', border: '#E2E8F0' },
       { name: 'ชมพูอ่อน', bg: '#FFE4E6', border: '#FECDD3' },
-      { name: 'เขียวมิ้นท์', bg: '#DCFCE7', border: '#BBF7D0' }
+      { name: 'เขียวมิ้นท์', bg: '#DCFCE7', border: '#BBF7D0' },
+      { name: 'ม่วงพาสเทล', bg: '#F3E8FF', border: '#E9D5FF' }
     ];
 
     try {
@@ -158,6 +162,7 @@
       const newNote = {
         title: '',
         content: '',
+        todos: [],
         colorIndex: 0,
         pinned: false,
         x: customX ?? (40 + offset),
@@ -189,6 +194,41 @@
       await updateNoteField(id, { colorIndex: nextIndex });
     };
 
+    window.addTodoItem = async function(noteId) {
+      const note = notesData.find(n => n.id === noteId);
+      if (!note) return;
+      const todos = Array.isArray(note.todos) ? [...note.todos] : [];
+      const newIndex = todos.length;
+      todos.push({ text: '', done: false });
+      pendingFocusTodo = { noteId, todoIndex: newIndex };
+      await updateNoteField(noteId, { todos });
+    };
+
+    window.toggleTodoItem = async function(noteId, todoIndex) {
+      const note = notesData.find(n => n.id === noteId);
+      if (!note || !Array.isArray(note.todos)) return;
+      const todos = note.todos.map((item, idx) =>
+        idx === todoIndex ? { ...item, done: !item.done } : item
+      );
+      await updateNoteField(noteId, { todos });
+    };
+
+    window.updateTodoText = async function(noteId, todoIndex, newText) {
+      const note = notesData.find(n => n.id === noteId);
+      if (!note || !Array.isArray(note.todos)) return;
+      const todos = note.todos.map((item, idx) =>
+        idx === todoIndex ? { ...item, text: newText } : item
+      );
+      await updateNoteField(noteId, { todos });
+    };
+
+    window.deleteTodoItem = async function(noteId, todoIndex) {
+      const note = notesData.find(n => n.id === noteId);
+      if (!note || !Array.isArray(note.todos)) return;
+      const todos = note.todos.filter((_, idx) => idx !== todoIndex);
+      await updateNoteField(noteId, { todos });
+    };
+
     window.toggleFilterPin = function() {
       filterPinnedOnly = !filterPinnedOnly;
       const btn = document.getElementById('filterPinBtn');
@@ -200,7 +240,7 @@
     window.autoArrange = async function() {
       const sorted = [...notesData].sort((a, b) => (b.pinned - a.pinned) || (b.updatedAt - a.updatedAt));
       const cardWidth = 280;
-      const cardHeight = 250;
+      const cardHeight = 290;
       const cols = Math.max(1, Math.floor((window.innerWidth - 40) / cardWidth));
 
       for (let i = 0; i < sorted.length; i++) {
@@ -227,6 +267,7 @@
       const activeEl = document.activeElement;
       const activeId = activeEl?.dataset?.noteId;
       const activeField = activeEl?.dataset?.field;
+      const activeTodoIdx = activeEl?.dataset?.todoIdx;
 
       board.innerHTML = '';
 
@@ -235,13 +276,15 @@
         if (keyword) {
           const matchTitle = (note.title || '').toLowerCase().includes(keyword);
           const matchContent = (note.content || '').toLowerCase().includes(keyword);
-          return matchTitle || matchContent;
+          const matchTodo = Array.isArray(note.todos) && note.todos.some(t => (t.text || '').toLowerCase().includes(keyword));
+          return matchTitle || matchContent || matchTodo;
         }
         return true;
       });
 
       filtered.forEach(note => {
         const color = COLORS[note.colorIndex || 0] || COLORS[0];
+        const todos = Array.isArray(note.todos) ? note.todos : [];
         const card = document.createElement('div');
         card.className = 'note-card absolute w-64 rounded-xl shadow-md flex flex-col overflow-hidden';
         card.style.left = `${note.x || 30}px`;
@@ -257,6 +300,31 @@
             style="background-color: ${c.bg};"
             title="${c.name}"
           ></button>
+        `).join('');
+
+        const todoListHtml = todos.map((item, idx) => `
+          <div class="group flex items-center gap-1.5 py-0.5">
+            <input 
+              type="checkbox" 
+              ${item.done ? 'checked' : ''} 
+              onchange="toggleTodoItem('${note.id}', ${idx})"
+              class="w-3.5 h-3.5 rounded accent-slate-800 cursor-pointer shrink-0"
+            />
+            <input 
+              type="text" 
+              value="${escapeHtml(item.text || '')}" 
+              placeholder="รายการที่ต้องทำ..."
+              data-note-id="${note.id}"
+              data-field="todo"
+              data-todo-idx="${idx}"
+              class="todo-input bg-transparent text-xs flex-1 focus:outline-none ${item.done ? 'line-through text-slate-400' : 'text-slate-700'} placeholder-slate-400"
+            />
+            <button 
+              onclick="deleteTodoItem('${note.id}', ${idx})" 
+              class="opacity-0 group-hover:opacity-100 text-slate-400 hover:text-rose-600 text-xs px-1 transition"
+              title="ลบรายการนี้"
+            >×</button>
+          </div>
         `).join('');
 
         card.innerHTML = `
@@ -288,12 +356,25 @@
               class="note-input bg-transparent font-semibold text-sm text-slate-800 placeholder-slate-400 focus:outline-none w-full"
             />
             <textarea 
-              rows="6" 
+              rows="${todos.length > 0 ? 2 : 4}" 
               placeholder="เขียนข้อความที่นี่..."
               data-note-id="${note.id}"
               data-field="content"
               class="note-input bg-transparent text-sm text-slate-700 placeholder-slate-400 focus:outline-none w-full resize-none leading-relaxed"
             >${escapeHtml(note.content || '')}</textarea>
+
+            ${todos.length > 0 ? `
+              <div class="todo-scroll max-h-36 overflow-y-auto border-t border-black/10 pt-1.5 mt-0.5 flex flex-col gap-0.5">
+                ${todoListHtml}
+              </div>
+            ` : ''}
+
+            <button 
+              onclick="addTodoItem('${note.id}')" 
+              class="mt-1 self-start text-xs text-slate-600 hover:text-slate-900 bg-black/[0.04] hover:bg-black/[0.08] px-2 py-1 rounded-md transition flex items-center gap-1"
+            >
+              <span>+ เพิ่มรายการ</span>
+            </button>
           </div>
         `;
 
@@ -307,6 +388,28 @@
             timer = setTimeout(() => {
               updateNoteField(note.id, { [field]: val });
             }, 500);
+          });
+        });
+
+        const todoInputs = card.querySelectorAll('.todo-input');
+        todoInputs.forEach(input => {
+          let timer;
+          const idx = parseInt(input.dataset.todoIdx, 10);
+          input.addEventListener('input', (e) => {
+            clearTimeout(timer);
+            const val = e.target.value;
+            timer = setTimeout(() => {
+              updateTodoText(note.id, idx, val);
+            }, 500);
+          });
+          input.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              clearTimeout(timer);
+              updateTodoText(note.id, idx, e.target.value).then(() => {
+                addTodoItem(note.id);
+              });
+            }
           });
         });
 
@@ -338,57 +441,3 @@
           updateNoteField(note.id, {
             x: parseInt(card.style.left, 10),
             y: parseInt(card.style.top, 10),
-            zIndex: maxZIndex
-          });
-        };
-
-        handle.addEventListener('mousedown', (e) => {
-          if (e.target.tagName === 'BUTTON') return;
-          onStart(e.clientX, e.clientY);
-          const mouseMove = (ev) => onMove(ev.clientX, ev.clientY);
-          const mouseUp = () => {
-            onEnd();
-            window.removeEventListener('mousemove', mouseMove);
-            window.removeEventListener('mouseup', mouseUp);
-          };
-          window.addEventListener('mousemove', mouseMove);
-          window.addEventListener('mouseup', mouseUp);
-        });
-
-        handle.addEventListener('touchstart', (e) => {
-          if (e.target.tagName === 'BUTTON') return;
-          const touch = e.touches[0];
-          onStart(touch.clientX, touch.clientY);
-        }, { passive: true });
-
-        handle.addEventListener('touchmove', (e) => {
-          if (!isDragging) return;
-          const touch = e.touches[0];
-          onMove(touch.clientX, touch.clientY);
-        }, { passive: true });
-
-        handle.addEventListener('touchend', onEnd);
-
-        board.appendChild(card);
-      });
-
-      if (activeId && activeField) {
-        const target = board.querySelector(`[data-note-id="${activeId}"][data-field="${activeField}"]`);
-        if (target) {
-          target.focus();
-          target.setSelectionRange(target.value.length, target.value.length);
-        }
-      }
-    }
-
-    function escapeHtml(text) {
-      return text
-        .replace(/&/g, "&amp;")
-        .replace(/</g, "&lt;")
-        .replace(/>/g, "&gt;")
-        .replace(/"/g, "&quot;")
-        .replace(/'/g, "&#039;");
-    }
-  </script>
-</body>
-</html>
