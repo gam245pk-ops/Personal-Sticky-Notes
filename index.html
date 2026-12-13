@@ -28,6 +28,7 @@
     }
     .note-card .note-content {
       min-height: 64px;
+      height: 100%;
       flex: 1 1 auto;
     }
     .note-card .todo-scroll {
@@ -310,17 +311,48 @@
 
     window.autoArrange = async function() {
       const sorted = [...notesData].sort((a, b) => (b.pinned - a.pinned) || (b.updatedAt - a.updatedAt));
-      const cardWidth = 340;
-      const cardHeight = 480;
-      const cols = Math.max(1, Math.floor((window.innerWidth - 40) / cardWidth));
+      const gap = 24;
+      const startX = 24;
+      const startY = 88;
+      let x = startX;
+      let y = startY;
+      let rowHeight = 0;
+      const availableWidth = Math.max(220, window.innerWidth - startX * 2);
+      const updates = [];
 
-      for (let i = 0; i < sorted.length; i++) {
-        const col = i % cols;
-        const row = Math.floor(i / cols);
-        const newX = 24 + (col * cardWidth);
-        const newY = 88 + (row * cardHeight);
-        await updateNoteField(sorted[i].id, { x: newX, y: newY });
-      }
+      sorted.forEach(note => {
+        const width = Math.min(
+          Math.max(220, Number(note.width) || 320),
+          availableWidth
+        );
+        const height = Math.max(220, Number(note.height) || 460);
+
+        if (x > startX && x + width > window.innerWidth - startX) {
+          x = startX;
+          y += rowHeight + gap;
+          rowHeight = 0;
+        }
+
+        updates.push({
+          id: note.id,
+          x,
+          y,
+          width,
+          height
+        });
+
+        x += width + gap;
+        rowHeight = Math.max(rowHeight, height);
+      });
+
+      await Promise.all(updates.map(position =>
+        updateNoteField(position.id, {
+          x: position.x,
+          y: position.y,
+          width: position.width,
+          height: position.height
+        })
+      ));
     };
 
     document.getElementById('board').addEventListener('dblclick', (e) => {
@@ -330,6 +362,13 @@
     });
 
     document.getElementById('searchInput').addEventListener('input', renderNotes);
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+      clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        if (notesData.length > 0) autoArrange();
+      }, 300);
+    });
     window.addEventListener('beforeprint', () => {
       document.querySelectorAll('.note-card textarea').forEach(textarea => {
         textarea.dataset.printHeight = textarea.style.height;
@@ -503,8 +542,20 @@
           resizeHandle.setPointerCapture(e.pointerId);
 
           const onResize = (event) => {
-            card.style.width = `${Math.max(220, startWidth + event.clientX - startX)}px`;
-            card.style.height = `${Math.max(220, startHeight + event.clientY - startY)}px`;
+            const left = parseInt(card.style.left, 10) || 0;
+            const top = parseInt(card.style.top, 10) || 64;
+            const maxWidth = Math.max(220, window.innerWidth - left - 16);
+            const maxHeight = Math.max(220, window.innerHeight - top - 16);
+            const width = Math.min(
+              maxWidth,
+              Math.max(220, startWidth + event.clientX - startX)
+            );
+            const height = Math.min(
+              maxHeight,
+              Math.max(220, startHeight + event.clientY - startY)
+            );
+            card.style.width = `${width}px`;
+            card.style.height = `${height}px`;
           };
           const onResizeEnd = () => {
             resizeHandle.removeEventListener('pointermove', onResize);
@@ -587,8 +638,10 @@
           if (!isDragging) return;
           const dx = clientX - startX;
           const dy = clientY - startY;
-          card.style.left = `${Math.max(0, origX + dx)}px`;
-          card.style.top = `${Math.max(64, origY + dy)}px`;
+          const maxX = Math.max(0, window.innerWidth - card.offsetWidth - 16);
+          const maxY = Math.max(64, window.innerHeight - card.offsetHeight - 16);
+          card.style.left = `${Math.min(maxX, Math.max(0, origX + dx))}px`;
+          card.style.top = `${Math.min(maxY, Math.max(64, origY + dy))}px`;
         };
 
         const onEnd = () => {
@@ -632,6 +685,13 @@
 
         board.appendChild(card);
       });
+
+      const boardBottom = Array.from(board.querySelectorAll('.note-card')).reduce((bottom, card) => {
+        const top = parseInt(card.style.top, 10) || 0;
+        const height = card.offsetHeight || 0;
+        return Math.max(bottom, top + height + 80);
+      }, window.innerHeight);
+      board.style.minHeight = `${boardBottom}px`;
 
       if (pendingFocusTodo) {
         const { noteId, todoIndex } = pendingFocusTodo;
